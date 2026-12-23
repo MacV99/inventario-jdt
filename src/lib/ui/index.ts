@@ -3,10 +3,9 @@
 import { DsSelect } from "./select";
 import { DsMenu } from "./menu";
 import { DsDate } from "./date";
-import { alert, confirm, confirmTyped, openModal, closeModal } from "./dialogs";
-import { toast, toastAction, flash, showFlash } from "./toast";
+import { alert, confirm, openModal, closeModal } from "./dialogs";
+import { toast, flash, showFlash } from "./toast";
 import { initTabs } from "./tabs";
-import { initDropzones } from "./dropzone";
 import { initPasswordToggles } from "./password";
 import { initTooltips } from "./tooltip";
 import { initTableSort } from "./table-sort";
@@ -14,12 +13,11 @@ import { initTableCards } from "./table-cards";
 import { initTableHeads } from "./table-head";
 import { initDragScroll } from "./drag-scroll";
 import { initNumericInputs } from "./numeric";
-import { busy, loading, progress, quietFetch, initProgress } from "./busy";
+import { busy, initProgress } from "./busy";
 
 if (!customElements.get("ds-select")) customElements.define("ds-select", DsSelect);
 if (!customElements.get("ds-menu")) customElements.define("ds-menu", DsMenu);
 if (!customElements.get("ds-date")) customElements.define("ds-date", DsDate);
-initDropzones();
 initPasswordToggles();
 initTooltips();
 initTableSort();
@@ -39,19 +37,7 @@ document.addEventListener("click", (e) => {
   if (closer) closer.closest("dialog")?.close();
 });
 
-// Audios grabados (webm) no traen duración: saltar al final la obliga a calcularse
-document.addEventListener(
-  "loadedmetadata",
-  (e) => {
-    const a = e.target;
-    if (!(a instanceof HTMLAudioElement) || Number.isFinite(a.duration)) return;
-    a.addEventListener("durationchange", () => (a.currentTime = 0), { once: true });
-    a.currentTime = 1e7;
-  },
-  true,
-);
-
-export const ui = { alert, confirm, confirmTyped, toast, toastAction, flash, openModal, closeModal, busy, loading, progress, quietFetch };
+export const ui = { alert, confirm, toast, flash, openModal, closeModal, busy };
 
 declare global {
   interface Window {

@@ -96,6 +96,40 @@ import FormError from "../components/ui/FormError.astro";
     margin-left: auto;
     text-align: right;
   }
+
+  @media (max-width: 599.98px) {
+    .conteo .table,
+    .conteo .table :global(thead),
+    .conteo .table :global(tbody) {
+      display: block;
+    }
+
+    .conteo .table :global(tr) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 72px 92px;
+      column-gap: var(--space-2);
+      align-items: center;
+      border-bottom: 1px solid var(--clr-border);
+    }
+
+    .conteo .table :global(th),
+    .conteo .table :global(td) {
+      padding-inline: 0;
+      border-bottom: none;
+      box-shadow: none;
+      letter-spacing: normal;
+    }
+
+    .conteo .table :global(th:last-child),
+    .conteo .table :global([data-dif]:empty) {
+      display: none;
+    }
+
+    .conteo .table :global([data-dif]) {
+      grid-column: 1 / -1;
+      padding-top: 0;
+    }
+  }
 </style>
 
 <script>

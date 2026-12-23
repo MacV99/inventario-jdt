@@ -3,7 +3,6 @@
 //   toast   → confirmación leve que no requiere acción ("Guardado")
 //   alert   → error o aviso que el usuario debe leer
 //   confirm → acción que hay que confirmar; tone "danger" para destructivas
-//   confirmTyped → irreversibles: exige escribir un texto exacto (p. ej. cerrar ciudad como "error")
 
 export type Tone = "info" | "success" | "warning" | "danger";
 
@@ -24,10 +23,6 @@ interface BaseOptions {
 interface ConfirmOptions extends BaseOptions {
   confirmText?: string;
   cancelText?: string;
-}
-
-interface TypedOptions extends ConfirmOptions {
-  expected: string;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) {
@@ -104,26 +99,6 @@ export function confirm(opts: ConfirmOptions) {
   const { dialog, ok, cancel } = build(opts, true, opts.confirmText ?? "Confirmar", opts.cancelText ?? "Cancelar");
   // En acciones peligrosas el foco inicial va a "Cancelar" para que Enter no destruya nada.
   return run(dialog, ok, cancel, opts.tone === "danger" ? cancel : ok);
-}
-
-export function confirmTyped(opts: TypedOptions) {
-  const { dialog, body, ok, cancel } = build(
-    { tone: "danger", ...opts },
-    true,
-    opts.confirmText ?? "Eliminar",
-    opts.cancelText ?? "Cancelar",
-  );
-  const field = el("div", "field");
-  const label = el("label");
-  label.append("Escribe ", el("strong", undefined, opts.expected), " para confirmar");
-  const input = el("input", "input");
-  input.autocomplete = "off";
-  input.id = label.htmlFor = `ds-typed-${++uid}`;
-  field.append(label, input);
-  body.append(field);
-  ok.disabled = true;
-  input.addEventListener("input", () => (ok.disabled = input.value.trim() !== opts.expected));
-  return run(dialog, ok, cancel, input);
 }
 
 /** Abre/cierra un <Modal id="…"> de contenido propio (formularios, detalles). */

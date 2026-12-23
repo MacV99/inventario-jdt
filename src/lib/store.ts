@@ -198,15 +198,25 @@ const leerJson = <T>(k: string): T | null => {
 const guardarJson = (k: string, v: unknown) => {
   try {
     localStorage.setItem(k, JSON.stringify(v));
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 /** Datos nuevos de la base: se guardan para abrir la próxima pantalla al instante. */
 function usar(datos: Omit<State, "version">) {
   cache = { version: VERSION, ...datos };
   cambio();
-  guardarJson(KEY_CACHE, cache);
+  if (!guardarJson(KEY_CACHE, cache)) localStorage.removeItem(KEY_CACHE);
 }
+
+let guardando = 0;
+const ocupado = () => {
+  const campo = document.activeElement;
+  const escribiendo = (campo instanceof HTMLInputElement || campo instanceof HTMLTextAreaElement) && campo.value !== "";
+  return guardando > 0 || escribiendo || !!document.querySelector("dialog[open]");
+};
 
 async function iniciar() {
   const pagina = document.body.dataset.rol as "admin" | "monitor" | undefined;
@@ -238,8 +248,13 @@ async function iniciar() {
           return;
         }
         if (JSON.stringify({ version: VERSION, ...d }) === JSON.stringify(guardado)) return;
-        usar(d);
-        irA();
+        const repintar = () => {
+          if (cache !== guardado) return;
+          if (ocupado()) return void setTimeout(repintar, 500);
+          usar(d);
+          irA();
+        };
+        repintar();
       });
     } else {
       const d = await fresco;
@@ -371,8 +386,6 @@ export const cajas = () =>
 /** Todas las activas (para elegir a dónde se pasa la plata). */
 export const todasCajas = () => load().cajas.filter((c) => c.activa);
 export const caja = (id?: string | null) => load().cajas.find((c) => c.id === id);
-/** Caja de una bodega. */
-export const cajaDe = (bodegaId?: string | null) => load().cajas.find((c) => c.bodega_id === bodegaId);
 
 /** Una línea de plata de una caja: lo que llega (+) o sale (−), con lo que pasó al otro lado si es un cambio. */
 export interface LineaCaja {
@@ -605,9 +618,14 @@ export interface NuevoMovimiento {
 
 type Respuesta = { datos: Omit<State, "version">; ids?: (string | number)[]; existente?: boolean };
 async function llamar(fn: string, args: Record<string, unknown>) {
-  const r = await rpc<Respuesta>(fn, args);
-  usar(r.datos);
-  return r;
+  guardando++;
+  try {
+    const r = await rpc<Respuesta>(fn, args);
+    usar(r.datos);
+    return r;
+  } finally {
+    guardando--;
+  }
 }
 
 const SIN_PROVEEDOR = "Sin proveedor";

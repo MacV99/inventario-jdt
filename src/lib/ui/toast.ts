@@ -48,35 +48,6 @@ export function toast(message: string, { tone = "info", timeout = 3500 }: { tone
   }, timeout);
 }
 
-/** Aviso que se queda hasta que lo usan o lo cierran, con un botón de acción. Si ya hay uno con el mismo `id`, no se repite. */
-export function toastAction(message: string, action: string, onAction: () => void, { id, tone = "info" }: { id?: string; tone?: Tone } = {}) {
-  if (id && document.querySelector(`.toast[data-toast-id="${id}"]`)) return;
-  const t = document.createElement("div");
-  t.className = `toast ${tone}`;
-  if (id) t.dataset.toastId = id;
-  const icon = document.createElement("i");
-  icon.className = `bi ${ICONS[tone]}`;
-  icon.setAttribute("aria-hidden", "true");
-  const text = document.createElement("span");
-  text.textContent = message;
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "btn btn-primary btn-sm";
-  btn.textContent = action;
-  btn.addEventListener("click", () => {
-    removeToast(t);
-    onAction();
-  });
-  const close = document.createElement("button");
-  close.type = "button";
-  close.className = "btn btn-ghost btn-sm btn-icon";
-  close.setAttribute("aria-label", "Cerrar aviso");
-  close.innerHTML = '<i class="bi bi-x" aria-hidden="true"></i>';
-  close.addEventListener("click", () => removeToast(t));
-  t.append(icon, text, btn, close);
-  region().append(t);
-}
-
 const FLASH_KEY = "jdt-flash";
 
 /** Toast que se muestra en la siguiente página (p. ej. "Ciudad creada" y luego redirigir). */

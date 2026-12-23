@@ -1,10 +1,8 @@
-// Indicadores de carga (DESIGN_SYSTEM § 7 · Carga). Tres piezas, de menor a mayor alcance:
+// Indicadores de carga (DESIGN_SYSTEM § 7 · Carga). De menor a mayor alcance:
 //   busy(btn, tarea)      → el botón que disparó la acción muestra spinner y queda bloqueado (evita doble clic)
-//   loading(zona, on)     → una zona (tabla, hilo, panel) se atenúa con spinner encima mientras recarga
 //   barra superior        → automática: navegación entre páginas y cualquier fetch que tarde > 250 ms
 //   esqueleto de página   → automático: si la página nueva tarda > 250 ms, el contenido se cambia por bloques grises
 //                           (encabezado, tarjetas y filas) hasta que llega (2026-10-15, pedido del usuario)
-// Las consultas periódicas (cada pocos segundos) usan quietFetch() para no mover la barra.
 
 const SHOW_AFTER_MS = 250;
 
@@ -36,14 +34,6 @@ export async function busy<T>(el: HTMLElement | null | undefined, task: () => Pr
   }
 }
 
-/** Zona que recarga: se atenúa y muestra un spinner encima (sin saltos de alto). */
-export function loading(el: HTMLElement | null | undefined, on: boolean) {
-  if (!el) return;
-  el.classList.toggle("is-loading", on);
-  if (on) el.setAttribute("aria-busy", "true");
-  else el.removeAttribute("aria-busy");
-}
-
 // ---------- Barra de progreso superior ----------
 let bar: HTMLElement | undefined;
 let pending = 0;
@@ -61,7 +51,7 @@ const ensureBar = () => {
   return bar;
 };
 
-export const progress = {
+const progress = {
   start() {
     pending++;
     clearTimeout(finishTimer);
@@ -119,15 +109,9 @@ function showSkeletonSoon() {
   }, SHOW_AFTER_MS);
 }
 
-const QUIET = Symbol("quiet");
-
-/** fetch que no mueve la barra de progreso (consultas periódicas en segundo plano). */
-export const quietFetch = (input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, [QUIET]: true } as RequestInit);
-
 export function initProgress() {
   const native = window.fetch.bind(window);
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
-    if (init && (init as Record<symbol, unknown>)[QUIET]) return native(input, init);
     progress.start();
     return native(input, init).finally(() => progress.done());
   };
