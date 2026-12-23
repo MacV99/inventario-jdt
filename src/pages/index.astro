@@ -207,7 +207,7 @@ import StatCard from "../components/ui/StatCard.astro";
   const delMes = ventas().filter((v) => v.fecha.startsWith(mes));
   const monedaPais = pais(elegido)?.moneda ?? "COP";
   const vendido = porMoneda(delMes.map((v) => [v.moneda, totalLocal(v)] as const));
-  const debe = porMoneda(cuadre().map((c) => [c.moneda, Math.max(0, c.debe)] as const));
+  const debe = porMoneda(cuadre().flatMap((c) => c.deudas.map((d) => [d.moneda, Math.max(0, d.debe)] as const)));
   setKpi(kpis, "unidades", num(filas.reduce((a, f) => a + f.cantidad, 0)));
   setKpi(kpis, "vendido", montos(vendido, monedaPais, "\n"), `${delMes.length} ${delMes.length === 1 ? "venta" : "ventas"}`);
   setKpi(kpis, "debe", montos(debe, monedaPais, "\n"), "de monitores");

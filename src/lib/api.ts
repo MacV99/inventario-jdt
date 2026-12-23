@@ -4,6 +4,9 @@
 const URL = import.meta.env.PUBLIC_SUPABASE_URL as string | undefined;
 const KEY = import.meta.env.PUBLIC_SUPABASE_ANON_KEY as string | undefined;
 const SESION = "jdt-inv-sesion";
+export const DATOS = "jdt-inv-datos";
+
+export class SinConexion extends Error {}
 
 interface Sesion {
   access_token: string;
@@ -31,7 +34,10 @@ const leer = (): Sesion | null => {
 const guardar = (s: Sesion | null) => {
   try {
     if (s) localStorage.setItem(SESION, JSON.stringify(s));
-    else localStorage.removeItem(SESION);
+    else {
+      localStorage.removeItem(SESION);
+      localStorage.removeItem(DATOS);
+    }
   } catch {}
 };
 
@@ -83,7 +89,7 @@ async function token() {
     .catch((e: { status?: number }) => {
       // Solo se cierra la sesión si el servidor la rechazó; si no hubo conexión, se conserva para reintentar
       if (e.status && e.status < 500) return guardar(null), null;
-      throw new Error("No hay conexión. Revisa el internet e intenta de nuevo.");
+      throw new SinConexion("No hay conexión. Revisa el internet e intenta de nuevo.");
     })
     .finally(() => (renovando = null));
   return (await renovando)?.access_token ?? null;
@@ -121,10 +127,11 @@ export async function rpc<T = unknown>(fn: string, args: Record<string, unknown>
       body: JSON.stringify(args),
     });
   } catch {
-    throw new Error("No hay conexión. Revisa el internet e intenta de nuevo.");
+    throw new SinConexion("No hay conexión. Revisa el internet e intenta de nuevo.");
   }
   if (res.status === 401) return aEntrar();
   const data = await res.json().catch(() => null);
+  if (res.status >= 500 || (res.ok && !data)) throw new SinConexion("El servidor no respondió. Intenta de nuevo.");
   if (!res.ok) throw new Error(data?.message || "Algo falló. Intenta de nuevo.");
   return data as T;
 }

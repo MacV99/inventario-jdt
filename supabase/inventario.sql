@@ -257,6 +257,14 @@ create table if not exists inventario.cursos (
 );
 create index if not exists cursos_fecha on inventario.cursos (fecha);
 
+create table if not exists inventario.envios (
+  id         uuid primary key,
+  creado_por uuid not null references inventario.perfiles(id) on delete cascade,
+  huella     text not null,
+  ids        jsonb not null default '[]',
+  created_at timestamptz not null default now()
+);
+
 -- Nadie entra a las tablas directo (solo las funciones de abajo)
 do $$
 declare t text;
@@ -287,6 +295,36 @@ begin
   if v.id is null then raise exception 'No tienes acceso al inventario.'; end if;
   if not v.rol = any (p_roles) then raise exception 'No tienes permiso para esto.'; end if;
   return v;
+end $$;
+
+create or replace function inventario.envio_repetido(p_envio uuid, p jsonb, p_quien uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v inventario.envios;
+begin
+  if p_envio is null then return null; end if;
+  insert into inventario.envios (id, creado_por, huella) values (p_envio, p_quien, md5(p::text)) on conflict do nothing;
+  if found then
+    delete from inventario.envios where created_at < now() - interval '30 days';
+    return null;
+  end if;
+  select * into v from inventario.envios where id = p_envio;
+  if v.creado_por is distinct from p_quien then raise exception 'Algo falló. Intenta de nuevo.'; end if;
+  if v.huella <> md5(p::text) then raise exception 'Lo anterior sí quedó guardado. Cierra esta ventana para verlo.'; end if;
+  return v.ids;
+end $$;
+
+create or replace function inventario.moneda_pago(p_maleta uuid, p_moneda text)
+returns text language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_mon  text := (select x.moneda from inventario.bodegas b join inventario.paises x on x.nombre = b.pais where b.id = p_maleta and b.tipo = 'monitor');
+  v_otra text := upper(nullif(trim(p_moneda), ''));
+begin
+  if v_mon is null then raise exception 'Elige el monitor.'; end if;
+  if v_otra is null or v_otra = v_mon then return v_mon; end if;
+  if not exists (select 1 from inventario.movimientos where tipo = 'venta' and origen_id = p_maleta and moneda = v_otra and not anulado) then
+    raise exception 'Ese monitor no tiene ventas en %.', v_otra;
+  end if;
+  return v_otra;
 end $$;
 
 -- Suma o resta del stock. Al restar valida que alcance; las filas en 0 se borran.
@@ -554,12 +592,19 @@ declare
   v_yo  inventario.perfiles := inventario.exigir(array['superadmin','admin','monitor','bodeguero']);
   v_ids bigint[] := '{}';
   v_m   jsonb;
+  v_env uuid;
+  v_ya  jsonb;
 begin
   if jsonb_typeof(p) = 'object' then p := jsonb_build_array(p); end if;
   if v_yo.rol = 'monitor' and jsonb_array_length(p) > 1 then raise exception 'No tienes permiso para esto.'; end if;
+  v_env := nullif(p->0->>'envio', '')::uuid;
+  if v_env is not null then p := jsonb_set(p, '{0}', (p->0) - 'envio'); end if;
+  v_ya := inventario.envio_repetido(v_env, p, v_yo.id);
+  if v_ya is not null then return jsonb_build_object('ids', v_ya, 'datos', inventario.datos(v_yo)); end if;
   for v_m in select * from jsonb_array_elements(p) loop
     v_ids := v_ids || inventario.registrar(v_m, v_yo);
   end loop;
+  update inventario.envios set ids = to_jsonb(v_ids) where id = v_env;
   return jsonb_build_object('ids', to_jsonb(v_ids), 'datos', inventario.datos(v_yo));
 end $$;
 
@@ -768,11 +813,12 @@ create or replace function public.inv_pago(p jsonb)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   v_yo inventario.perfiles := inventario.exigir(array['superadmin','admin']);
-  v_mon text := (select x.moneda from inventario.bodegas b join inventario.paises x on x.nombre = b.pais
-                 where b.id = nullif(p->>'bodega_id', '')::uuid and b.tipo = 'monitor');
+  v_mon text := inventario.moneda_pago(nullif(p->>'bodega_id', '')::uuid, p->>'moneda');
   v_caja uuid := nullif(p->>'caja_id', '')::uuid;
 begin
-  if v_mon is null then raise exception 'Elige el monitor.'; end if;
+  if inventario.envio_repetido(nullif(p->>'envio', '')::uuid, p - 'envio', v_yo.id) is not null then
+    return jsonb_build_object('datos', inventario.datos(v_yo));
+  end if;
   if coalesce(nullif(p->>'valor', '')::numeric, 0) <= 0 then raise exception 'Escribe el valor recibido.'; end if;
   if v_caja is not null and not exists (select 1 from inventario.cajas where id = v_caja and activa) then raise exception 'Esa caja no existe.'; end if;
   insert into inventario.pagos (bodega_id, fecha, valor, moneda, metodo_pago_id, caja_id, nota, creado_por)
@@ -858,6 +904,9 @@ declare
   v_mal   inventario.bodegas;
   v_hay   numeric;
 begin
+  if inventario.envio_repetido(nullif(p->>'envio', '')::uuid, p - 'envio', v_yo.id) is not null then
+    return jsonb_build_object('datos', inventario.datos(v_yo));
+  end if;
   if v_tipo is null or v_tipo not in ('entrada','gasto','cambio') then raise exception 'Tipo no válido.'; end if;
   if v_tipo in ('gasto','cambio') then
     v_o  := nullif(p->>'origen_id', '')::uuid;
@@ -887,7 +936,7 @@ begin
     select * into v_mal from inventario.bodegas where id = (p->>'monitor_id')::uuid and tipo = 'monitor';
     if v_mal.id is null then raise exception 'Elige el monitor.'; end if;
     insert into inventario.pagos (bodega_id, fecha, valor, moneda, caja_id, nota, creado_por)
-    values (v_mal.id, v_fecha, v_vd, (select moneda from inventario.paises where nombre = v_mal.pais), v_d, v_nota, v_yo.id);
+    values (v_mal.id, v_fecha, v_vd, inventario.moneda_pago(v_mal.id, p->>'moneda_monitor'), v_d, v_nota, v_yo.id);
     return jsonb_build_object('datos', inventario.datos(v_yo));
   end if;
 
@@ -932,7 +981,15 @@ declare
   v_id  bigint;
   v_ids bigint[] := '{}';
   n     text;
+  v_env uuid;
+  v_ya  jsonb;
 begin
+  if jsonb_typeof(p) = 'object' then
+    v_env := nullif(p->>'envio', '')::uuid;
+    p := p - 'envio';
+    v_ya := inventario.envio_repetido(v_env, p, v_yo.id);
+    if v_ya is not null then return jsonb_build_object('datos', inventario.datos(v_yo), 'ids', v_ya); end if;
+  end if;
   for v_x in select * from jsonb_array_elements(case when jsonb_typeof(p) = 'array' then p else jsonb_build_array(p) end) loop
     if nullif(v_x->>'fecha', '') is null then raise exception 'Elige la fecha del curso.'; end if;
     if nullif(trim(v_x->>'ciudad'), '') is null then raise exception 'Escribe la ciudad.'; end if;
@@ -965,6 +1022,7 @@ begin
     end if;
     v_ids := v_ids || v_id;
   end loop;
+  update inventario.envios set ids = to_jsonb(v_ids) where id = v_env;
   return jsonb_build_object('datos', inventario.datos(v_yo), 'ids', to_jsonb(v_ids));
 end $$;
 

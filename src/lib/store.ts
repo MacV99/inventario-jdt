@@ -7,7 +7,7 @@
 // (await al importarlo). Abrir una pantalla pinta al instante con lo último guardado en el navegador y revisa la base
 // por detrás; si algo cambió, se repinta. Cada cambio devuelve los datos nuevos en la misma respuesta.
 
-import { conBase, haySesion, sesionId, rpc, aEntrar, irA } from "./api";
+import { conBase, haySesion, sesionId, rpc, aEntrar, irA, DATOS, SinConexion } from "./api";
 
 /** bodeguero: jefe de una bodega (ve y mueve solo lo de su bodega). */
 export type Rol = "superadmin" | "admin" | "monitor" | "bodeguero";
@@ -173,7 +173,7 @@ export const LADO_BODEGUERO: Partial<Record<TipoMov, "origen" | "destino">> = {
 };
 
 const KEY_DEMO = "jdt-inventario-demo";
-const KEY_CACHE = "jdt-inv-datos";
+const KEY_CACHE = DATOS;
 const KEY_VER = "jdt-inv-ver-como";
 const VERSION = 9;
 const hoy = () => new Date().toLocaleDateString("en-CA"); // AAAA-MM-DD en la hora local
@@ -570,7 +570,7 @@ export const ventas = () => movimientos().filter((m) => m.tipo === "venta" && !m
 
 /**
  * Cuadre por monitor: lo que tiene, lo vendido y el dinero por entregar, en la moneda de su país
- * (vendido, entregado, debe). Cada moneda va aparte: lo que esté en otra moneda no se cuenta aquí.
+ * (vendido, entregado, debe). Cada moneda va aparte: `deudas` trae la de su país y las otras en que aún debe.
  */
 export function cuadre() {
   const filas = stockFilas();
@@ -581,23 +581,29 @@ export function cuadre() {
       const { moneda } = monedaDe(b);
       const s = filas.filter((f) => f.bodega_id === b.id);
       const mias = vs.filter((v) => v.origen_id === b.id);
-      const vendido = mias.filter((v) => v.moneda === moneda).reduce((a, v) => a + totalLocal(v), 0);
-      const entregado = load()
-        .pagos.filter((p) => p.bodega_id === b.id && !p.anulado && p.moneda === moneda)
-        .reduce((a, p) => a + Number(p.valor), 0);
-      const debe = vendido - entregado;
+      const susPagos = load().pagos.filter((p) => p.bodega_id === b.id && !p.anulado);
+      const vendidoEn = porMoneda(mias.map((v) => [v.moneda, totalLocal(v)] as const));
+      const entregadoEn = porMoneda(susPagos.map((p) => [p.moneda, Number(p.valor)] as const));
+      const deudas = [...new Set([moneda, ...vendidoEn.keys(), ...entregadoEn.keys()])]
+        .map((m) => {
+          const vendido = vendidoEn.get(m) ?? 0;
+          const entregado = entregadoEn.get(m) ?? 0;
+          return { moneda: m, vendido, entregado, debe: vendido - entregado };
+        })
+        .filter((d) => d.moneda === moneda || Math.abs(d.debe) > 0.004);
       return {
         bodega: b,
-        moneda,
         unidades: s.reduce((a, x) => a + x.cantidad, 0),
         valor: s.reduce((a, x) => a + x.valor, 0),
         vendidas: mias.reduce((a, v) => a + unidadesMov(v), 0),
-        vendido,
-        entregado,
-        debe,
+        ...deudas[0]!,
+        deudas,
       };
     });
 }
+
+export const enMonedas = (c: { deudas: { moneda: string; vendido: number; entregado: number; debe: number }[] } | undefined, que: "vendido" | "entregado" | "debe") =>
+  porMoneda((c?.deudas ?? []).map((d) => [d.moneda, d[que]] as const));
 
 // ── Escrituras ───────────────────────────────────────────────────────
 // En modo real van a la base (que valida todo otra vez) y traen los datos nuevos. En el ejemplo, se hacen aquí.
@@ -628,6 +634,47 @@ async function llamar(fn: string, args: Record<string, unknown>) {
   }
 }
 
+let envio = "";
+let dudoso = false;
+
+async function llamarUnaVez(fn: string, p: object | object[]) {
+  envio ||= crypto.randomUUID();
+  try {
+    const r = await llamar(fn, { p: Array.isArray(p) ? p.map((x, i) => (i ? x : { ...x, envio })) : { ...p, envio } });
+    envio = "";
+    dudoso = false;
+    return r;
+  } catch (e) {
+    if (!(e instanceof SinConexion)) throw e;
+    dudoso = true;
+    throw new Error("Se cortó la conexión. Toca «Guardar» otra vez: no queda doble.");
+  }
+}
+
+function revisar() {
+  if (!dudoso) return;
+  if (ocupado()) return void setTimeout(revisar, 2000);
+  rpc<Omit<State, "version">>("inv_datos").then(
+    (d) => {
+      if (ocupado()) return revisar();
+      usar(d);
+      irA();
+    },
+    () => setTimeout(revisar, 5000),
+  );
+}
+
+if (typeof document !== "undefined")
+  document.addEventListener(
+    "close",
+    () => {
+      if (document.querySelector("dialog[open]")) return;
+      envio = "";
+      revisar();
+    },
+    true,
+  );
+
 const SIN_PROVEEDOR = "Sin proveedor";
 
 /** Registra uno o varios movimientos (todo o nada). Lanza Error con el motivo si algo no cuadra. */
@@ -635,7 +682,7 @@ export async function registrarMovimientos(input: NuevoMovimiento[]): Promise<Mo
   // Ya no se manejan proveedores: la base aún pide uno en las compras, así que va uno fijo
   input = input.map((m) => (m.tipo === "compra" && !m.proveedor_id && !m.proveedor_nuevo ? { ...m, proveedor_nuevo: SIN_PROVEEDOR } : m));
   if (!DEMO) {
-    const r = await llamar("inv_registrar", { p: input });
+    const r = await llamarUnaVez("inv_registrar", input);
     return (r.ids ?? []).map((id) => load().movimientos.find((m) => m.id === Number(id))!);
   }
   const copia = structuredClone(cache);
@@ -892,11 +939,12 @@ export function usuarioDesde(nombre: string) {
   for (let i = 2; usados.has(u); i++) u = `${base}${i}`;
   return u;
 }
-/** Contraseña corta y fácil de dictar: una palabra y dos números (luna47). */
+/** Contraseña fácil de dictar: tres palabras distintas y tres números (lunamangofaro472). */
 export function claveFacil() {
   const PALABRAS = ["luna", "flor", "gato", "pato", "casa", "nube", "lago", "roca", "leon", "puma", "lima", "mango", "coco", "pera", "kiwi", "mesa", "taza", "faro", "isla", "palma", "cielo", "verde", "azul", "rojo", "playa", "perro", "tigre", "piano", "sopa", "vela"];
   const r = (n: number) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
-  return PALABRAS[r(PALABRAS.length)] + String(10 + r(90));
+  const tres = Array.from({ length: 3 }, () => PALABRAS.splice(r(PALABRAS.length), 1)[0]);
+  return tres.join("") + String(100 + r(900));
 }
 /** Bodega válida para un bodeguero (una bodega activa, no una maleta). */
 const bodegaValida = (id?: string | null) => !!load().bodegas.find((b) => b.id === id && b.tipo === "bodega" && b.activa);
@@ -950,12 +998,12 @@ export async function cambiarUsuario(c: { id: string; rol?: "admin" | "monitor" 
 }
 
 /** cajaId: en qué caja entró (vacío = en ninguna). */
-export async function registrarPago(bodegaId: string, valor: number, nota: string, metodo_pago_id?: number, cajaId = "", fecha = hoy()) {
+export async function registrarPago(bodegaId: string, valor: number, nota: string, metodo_pago_id?: number, cajaId = "", fecha = hoy(), moneda = "") {
   if (!(valor > 0)) throw new Error("Escribe el valor recibido.");
-  if (!DEMO) return void (await llamar("inv_pago", { p: { bodega_id: bodegaId, valor, nota, metodo_pago_id, caja_id: cajaId || undefined, fecha } }));
+  if (!DEMO) return void (await llamarUnaVez("inv_pago", { bodega_id: bodegaId, valor, nota, metodo_pago_id, caja_id: cajaId || undefined, fecha, moneda: moneda || undefined }));
   const s = load();
   if (cajaId && !s.cajas.some((c) => c.id === cajaId && c.activa)) throw new Error("Esa caja no existe.");
-  s.pagos.push({ id: Math.max(0, ...s.pagos.map((p) => p.id)) + 1, bodega_id: bodegaId, fecha, valor, moneda: monedaDe(bodega(bodegaId)).moneda, metodo_pago_id, caja_id: cajaId || null, nota: nota.trim() || undefined, creado_por: yo().nombre });
+  s.pagos.push({ id: Math.max(0, ...s.pagos.map((p) => p.id)) + 1, bodega_id: bodegaId, fecha, valor, moneda: moneda || monedaDe(bodega(bodegaId)).moneda, metodo_pago_id, caja_id: cajaId || null, nota: nota.trim() || undefined, creado_por: yo().nombre });
   saveDemo();
 }
 
@@ -971,11 +1019,12 @@ export interface NuevoDinero {
   nota?: string;
   /** Entrada: la maleta del monitor que entrega dinero de sus ventas (queda como pago suyo, en la moneda de su país). */
   monitor_id?: string;
+  moneda_monitor?: string;
 }
 
 /** Registra plata en una caja (mismas reglas que la base: no se saca más de lo que hay de esa moneda). */
 export async function registrarDinero(x: NuevoDinero) {
-  if (!DEMO) return void (await llamar("inv_dinero", { p: x }));
+  if (!DEMO) return void (await llamarUnaVez("inv_dinero", x));
   const s = load();
   const sale = x.tipo !== "entrada";
   const llega = x.tipo !== "gasto";
@@ -998,7 +1047,7 @@ export async function registrarDinero(x: NuevoDinero) {
   if (x.tipo === "entrada" && x.monitor_id) {
     const mal = s.bodegas.find((b) => b.id === x.monitor_id && b.tipo === "monitor");
     if (!mal) throw new Error("Elige el monitor.");
-    s.pagos.push({ id: Math.max(0, ...s.pagos.map((p) => p.id)) + 1, bodega_id: mal.id, fecha, valor: Number(x.valor_destino), moneda: monedaDe(mal).moneda, caja_id: x.destino_id, nota: x.nota?.trim() || undefined, creado_por: s.yo.nombre });
+    s.pagos.push({ id: Math.max(0, ...s.pagos.map((p) => p.id)) + 1, bodega_id: mal.id, fecha, valor: Number(x.valor_destino), moneda: x.moneda_monitor || monedaDe(mal).moneda, caja_id: x.destino_id, nota: x.nota?.trim() || undefined, creado_por: s.yo.nombre });
     return saveDemo();
   }
   if (sale) {
@@ -1051,7 +1100,7 @@ export async function guardarCurso(x: CursoIn): Promise<number> {
   if (!x.ciudad.trim()) throw new Error("Escribe la ciudad.");
   if (!pais(x.pais)) throw new Error("Elige el país.");
   if (CAMPOS_CURSO.some((k) => !(Number(x[k]) >= 0))) throw new Error("Los valores no pueden ser negativos.");
-  if (!DEMO) return Number((await llamar("inv_curso", { p: x })).ids![0]);
+  if (!DEMO) return Number((await llamarUnaVez("inv_curso", x)).ids![0]);
   const s = load();
   s.cursos ??= [];
   const datos = { ...x, ciudad: x.ciudad.trim(), nota: x.nota?.trim() || null };

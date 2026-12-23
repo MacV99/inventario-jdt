@@ -297,4 +297,43 @@ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a
 select public.inv_usuario_cambiar(jsonb_build_object('id',(select id from inventario.perfiles where usuario='pedro'),'rol','admin'));
 select t_ok((select rol = 'admin' and bodega_id is null from inventario.perfiles where usuario='pedro'), 'al pasar a admin queda sin bodega');
 
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+create temp table t_env as select gen_random_uuid() as id, (select id from inventario.bodegas where nombre = 'Maleta Jheiner P') as maleta, (select id from inventario.productos where codigo = 'LIB-001') as prod;
+select public.inv_registrar(jsonb_build_object('tipo','ajuste_entrada','destino_id',(select id from inventario.bodegas where nombre='Bodega Bogotá'),'items',jsonb_build_array(jsonb_build_object('producto_id',(select prod from t_env),'cantidad',5))));
+select public.inv_registrar(jsonb_build_object('tipo','entrega','origen_id',(select id from inventario.bodegas where nombre='Bodega Bogotá'),'destino_id',(select maleta from t_env),'items',jsonb_build_array(jsonb_build_object('producto_id',(select prod from t_env),'cantidad',5))));
+create temp table t_venta as select jsonb_build_object('tipo','venta','origen_id',maleta,'metodo_pago_id',1,'envio',id,'items',jsonb_build_array(jsonb_build_object('producto_id',prod,'cantidad',1,'valor_unitario',90))) as p from t_env;
+create temp table t_r1 as select public.inv_registrar((select p from t_venta)) as r;
+create temp table t_n as select count(*) as n from inventario.movimientos;
+create temp table t_r2 as select public.inv_registrar((select p from t_venta)) as r;
+select t_ok((select count(*) from inventario.movimientos) = (select n from t_n), 'repetir el mismo envío no vende dos veces');
+select t_ok((select r->'ids' from t_r1) = (select r->'ids' from t_r2), 'el envío repetido devuelve la misma venta');
+select t_espera_error(format('select public.inv_registrar(%L)', (select jsonb_set(p, '{nota}', '"otra"') from t_venta)), 'sí quedó guardado');
+select public.inv_registrar((select p - 'envio' from t_venta));
+select t_ok((select count(*) from inventario.movimientos) = (select n + 1 from t_n), 'dos ventas iguales de verdad quedan las dos');
+create temp table t_e2 as select gen_random_uuid() as id;
+select t_espera_error(format('select public.inv_registrar(%L)', (select jsonb_set(jsonb_set(p, '{envio}', to_jsonb((select id from t_e2))), '{items,0,cantidad}', '999') from t_venta)), 'No hay suficiente');
+select public.inv_registrar((select jsonb_set(p, '{envio}', to_jsonb((select id from t_e2))) from t_venta));
+select t_ok((select count(*) from inventario.movimientos) = (select n + 2 from t_n), 'un envío rechazado se puede corregir y guardar');
+create temp table t_np as select count(*) as n from inventario.pagos;
+create temp table t_pago as select jsonb_build_object('bodega_id',(select maleta from t_env),'valor',7,'envio',gen_random_uuid()) as p;
+select public.inv_pago((select p from t_pago));
+select public.inv_pago((select p from t_pago));
+select t_ok((select count(*) from inventario.pagos) = (select n + 1 from t_np), 'repetir el envío no cuenta dos veces el pago');
+create temp table t_curso as select jsonb_build_object('fecha','2026-12-01','ciudad','Prueba envío','pais','Colombia','envio',gen_random_uuid()) as p;
+select public.inv_curso((select p from t_curso));
+select public.inv_curso((select p from t_curso));
+select t_ok((select count(*) = 1 from inventario.cursos where ciudad = 'Prueba envío'), 'repetir el envío no crea dos cursos');
+select public.inv_usuario_cambiar(jsonb_build_object('id',(select monitor_id from inventario.bodegas where id = (select maleta from t_env)),'pais','Colombia','ciudad','Bogotá'));
+select public.inv_pago(jsonb_build_object('bodega_id',(select maleta from t_env),'valor',11,'moneda','PEN'));
+select t_ok((select moneda = 'PEN' from inventario.pagos order by id desc limit 1), 'la maleta que cambió de país paga lo viejo en su moneda');
+select public.inv_pago(jsonb_build_object('bodega_id',(select maleta from t_env),'valor',12));
+select t_ok((select moneda = 'COP' from inventario.pagos order by id desc limit 1), 'sin decir moneda va en la del país de ahora');
+select t_espera_error(format('select public.inv_pago(%L)', jsonb_build_object('bodega_id',(select maleta from t_env),'valor',1,'moneda','BOB')), 'no tiene ventas en BOB');
+create temp table t_caja as select c.id from inventario.cajas c join inventario.bodegas b on b.id = c.bodega_id where b.nombre = 'Bodega Lima';
+create temp table t_ent as select jsonb_build_object('tipo','entrada','destino_id',(select id from t_caja),'valor_destino',13,'moneda_destino','USD','monitor_id',(select maleta from t_env),'moneda_monitor','PEN','envio',gen_random_uuid()) as p;
+select public.inv_dinero((select p from t_ent));
+select public.inv_dinero((select p from t_ent));
+select t_ok((select count(*) = 1 and min(moneda) = 'PEN' from inventario.pagos where valor = 13), 'por caja también: una sola vez y en la moneda vieja');
+select t_ok((select relrowsecurity from pg_class where oid = 'inventario.envios'::regclass) and not has_table_privilege('authenticated', 'inventario.envios', 'select'), 'la tabla de envíos está cerrada');
+
 \echo TODAS LAS PRUEBAS PASARON

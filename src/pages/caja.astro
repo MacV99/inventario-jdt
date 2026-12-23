@@ -170,6 +170,7 @@ import FormError from "../components/ui/FormError.astro";
     anularDinero,
     anularPago,
     monedaDe,
+    cuadre,
     MONEDAS,
     type TipoDinero,
     type LineaCaja,
@@ -303,17 +304,26 @@ import FormError from "../components/ui/FormError.astro";
     if (!monD.value) monD.value = tipo === "cambio" && monO.value !== "USD" ? "USD" : monedaCaja(destino.value);
     // Monitores que pueden traer plata a esta caja: los del mismo país
     const pa = caja(destino.value)?.pais;
-    const ms = bodegas().filter((b) => b.tipo === "monitor" && b.activa && b.pais === pa);
+    const mon = monedaCaja(destino.value);
+    const ms = bodegas().filter((b) => b.tipo === "monitor" && b.activa && (b.pais === pa || deudasDe(b.id).some((d) => d.moneda === mon && d.debe > 0)));
     const antes = monitor.value;
     monitor.setOptions([{ value: "", label: "Otro ingreso", hint: "No es de un monitor" }, ...ms.map((b) => ({ value: b.id, label: nombreMaleta(b.id), hint: "Dinero de sus ventas" }))]);
     monitor.value = ms.some((b) => b.id === antes) ? antes : "";
     syncMonitor();
   }
+  const deudasDe = (id: string) => cuadre().find((c) => c.bodega.id === id)?.deudas ?? [];
+  const monedaMonitor = () => (deudasDe(monitor.value).length > 1 ? monD.value : monedaDe(bodega(monitor.value)).moneda);
   function syncMonitor() {
     const m = tipo === "entrada" && monitor.value ? bodega(monitor.value) : undefined;
+    const ds = m ? deudasDe(m.id) : [];
     // El dinero de un monitor va en la moneda de su país (así baja lo que debe)
-    form.querySelector<HTMLElement>("[data-moneda-llega]")!.hidden = !!m;
-    txt("[data-monitor-hint]", m ? `Cuenta como dinero entregado por el monitor, en ${monedaDe(m).moneda}.` : "");
+    form.querySelector<HTMLElement>("[data-moneda-llega]")!.hidden = !!m && ds.length < 2;
+    if (ds.length > 1) {
+      const antes = monD.value;
+      monD.setOptions(ds.map((d) => ({ value: d.moneda, label: d.moneda, hint: `Debe ${money(d.debe, d.moneda)}` })));
+      monD.value = ds.some((d) => d.moneda === antes) ? antes : ds[0]!.moneda;
+    }
+    txt("[data-monitor-hint]", m ? `Cuenta como dinero entregado por el monitor${ds.length > 1 ? "" : `, en ${monedaDe(m).moneda}`}.` : "");
   }
   function syncTasa() {
     const vo = parseNum(inp("valor_origen").value);
@@ -324,7 +334,7 @@ import FormError from "../components/ui/FormError.astro";
   monO.addEventListener("change", syncHay);
   destino.addEventListener("change", () => ((monD.value = ""), syncLlega()));
   monD.addEventListener("change", syncTasa);
-  monitor.addEventListener("change", syncMonitor);
+  monitor.addEventListener("change", () => ((monD.value = ""), syncLlega()));
   inp("valor_origen").addEventListener("input", syncTasa);
   inp("valor_destino").addEventListener("input", syncTasa);
 
@@ -383,9 +393,10 @@ import FormError from "../components/ui/FormError.astro";
       valor_destino: tipo !== "gasto" ? vd : undefined,
       moneda_destino: tipo !== "gasto" ? monD.value : undefined,
       monitor_id: tipo === "entrada" && monitor.value ? monitor.value : undefined,
+      moneda_monitor: tipo === "entrada" && monitor.value ? monedaMonitor() : undefined,
       nota: inp("nota").value,
     };
-    const aviso = tipo === "gasto" ? `Gasto de ${money(vo, monO.value)} guardado` : tipo === "cambio" ? "Cambio guardado" : `Entrada de ${money(vd, monitor.value ? monedaDe(bodega(monitor.value)).moneda : monD.value)} guardada`;
+    const aviso = tipo === "gasto" ? `Gasto de ${money(vo, monO.value)} guardado` : tipo === "cambio" ? "Cambio guardado" : `Entrada de ${money(vd, monitor.value ? monedaMonitor() : monD.value)} guardada`;
     if (!(await intentar(form, () => registrarDinero(datos), aviso))) return;
     window.ui.closeModal("dinero-modal");
     render();

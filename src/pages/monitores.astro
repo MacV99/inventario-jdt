@@ -76,6 +76,10 @@ import FormError from "../components/ui/FormError.astro";
   <Modal id="dinero-modal" title="Dinero recibido" description="Lo que el monitor entrega de sus ventas.">
     <form class="form-grid" data-form novalidate>
       <div class="span-2"><FormError /></div>
+      <div class="field span-2" data-campo-moneda hidden>
+        <span class="label">¿En qué moneda?</span>
+        <Select name="moneda" label="Moneda" options={[]} />
+      </div>
       <div class="field span-2">
         <label for="dn-valor">Valor recibido</label>
         <input id="dn-valor" name="valor" class="input tnum" type="text" inputmode="decimal" data-money placeholder="0" />
@@ -103,7 +107,7 @@ import FormError from "../components/ui/FormError.astro";
   import "../lib/ui";
   import { initTableFilter } from "../lib/ui/table-filter";
   import { setKpi } from "../lib/ui/kpi";
-  import { cuadre, porMoneda, pais, paisActual, stockFilas, bodega, producto, ventas, pagos, totalLocal, registrarPago, anularPago, metodosDe, monedaDe, precioEn, todasCajas } from "../lib/store";
+  import { cuadre, enMonedas, porMoneda, pais, paisActual, stockFilas, bodega, producto, ventas, pagos, totalLocal, registrarPago, anularPago, metodosDe, monedaDe, precioEn, todasCajas } from "../lib/store";
   import { money, montos, num, day, esc, searchText, menu, avatar, intentar, parseNum, flashRow, dsSelect } from "../lib/view";
   import { conCrearMetodo } from "../lib/crear-rapido";
 
@@ -121,9 +125,9 @@ import FormError from "../components/ui/FormError.astro";
         return `<tr data-row data-id="${f.bodega.id}" data-text="${esc(searchText(n, f.bodega.ciudad, f.bodega.pais))}">
           <td><span class="who">${avatar(n)}<span><span class="strong">${esc(n)}</span><p class="sub">${esc([f.bodega.ciudad, f.bodega.pais].filter(Boolean).join(" · ") || "Sin ciudad")}</p></span></span></td>
           <td class="num tnum" data-sort-value="${f.unidades}">${num(f.unidades)} und</td>
-          <td class="num tnum" data-sort-value="${f.vendido}">${money(f.vendido, f.moneda)}<p class="sub">${num(f.vendidas)} und</p></td>
-          <td class="num tnum" data-sort-value="${f.entregado}">${money(f.entregado, f.moneda)}</td>
-          <td class="num tnum strong nowrap" data-sort-value="${f.debe}">${f.debe > 0 ? '<span class="dot warning" title="Tiene dinero por entregar"></span> ' : ""}${money(f.debe, f.moneda)}</td>
+          <td class="num tnum" data-sort-value="${f.vendido}">${montos(enMonedas(f, "vendido"), f.moneda, "<br>")}<p class="sub">${num(f.vendidas)} und</p></td>
+          <td class="num tnum" data-sort-value="${f.entregado}">${montos(enMonedas(f, "entregado"), f.moneda, "<br>")}</td>
+          <td class="num tnum strong nowrap" data-sort-value="${f.debe}">${f.deudas.some((d) => d.debe > 0) ? '<span class="dot warning" title="Tiene dinero por entregar"></span> ' : ""}${montos(enMonedas(f, "debe"), f.moneda, "<br>")}</td>
           <td class="cell-actions">${menu([
             { value: "maleta", label: "Ver maleta y ventas", icon: "bi-briefcase" },
             { value: "entregar", label: "Entregarle mercancía", icon: "bi-box-arrow-right" },
@@ -138,8 +142,8 @@ import FormError from "../components/ui/FormError.astro";
     const vacia = pais(paisActual())?.moneda ?? "COP";
     setKpi(kpis, "monitores", filas.length);
     setKpi(kpis, "unidades", num(filas.reduce((a, f) => a + f.unidades, 0)));
-    setKpi(kpis, "vendido", montos(porMoneda(filas.map((f) => [f.moneda, f.vendido] as const)), vacia, "\n"));
-    setKpi(kpis, "debe", montos(porMoneda(filas.map((f) => [f.moneda, Math.max(0, f.debe)] as const)), vacia, "\n"));
+    setKpi(kpis, "vendido", montos(porMoneda(filas.flatMap((f) => f.deudas.map((d) => [d.moneda, d.vendido] as const))), vacia, "\n"));
+    setKpi(kpis, "debe", montos(porMoneda(filas.flatMap((f) => f.deudas.map((d) => [d.moneda, Math.max(0, d.debe)] as const))), vacia, "\n"));
     table.rescan();
   }
   render();
@@ -206,30 +210,43 @@ import FormError from "../components/ui/FormError.astro";
   conCrearMetodo(metodo, () => bodega(actual)?.pais, opcionesMetodo);
   // Caja donde entró la plata (las del país del monitor); «En ninguna» si no pasa por una caja
   const cajaSel = dsSelect(form, "ds-select[name=caja]");
+  const monedaSel = dsSelect(form, "ds-select[name=moneda]");
+  const deudas = () => cuadre().find((x) => x.bodega.id === actual)?.deudas ?? [];
+  function syncMoneda() {
+    const d = deudas().find((x) => x.moneda === monedaSel.value)!;
+    dinero.querySelector("[data-debe-hint]")!.textContent = `En ${d.moneda}. Debe ${money(d.debe, d.moneda)}.`;
+    const suPais = bodega(actual)?.pais;
+    const antes = cajaSel.value;
+    const lista = todasCajas().filter((c) => c.pais === suPais || monedaDe(c).moneda === d.moneda);
+    cajaSel.setOptions([
+      { value: "", label: "En ninguna" },
+      ...lista.map((c) => ({ value: c.id, label: c.nombre, hint: c.bodega_id ? "Caja de la bodega" : "Cuenta" })),
+    ]);
+    cajaSel.value = lista.some((c) => c.id === antes) ? antes : "";
+  }
+  monedaSel.addEventListener("change", syncMoneda);
   let actual = "";
   function abrirDinero(id: string) {
     actual = id;
     form.reset();
     opcionesMetodo();
     metodo.value = "";
-    cajaSel.setOptions([
-      { value: "", label: "En ninguna" },
-      ...todasCajas()
-        .filter((c) => c.pais === bodega(id)?.pais)
-        .map((c) => ({ value: c.id, label: c.nombre, hint: c.bodega_id ? "Caja de la bodega" : "Cuenta" })),
-    ]);
     cajaSel.value = "";
     intentar(form, () => {});
-    const c = cuadre().find((x) => x.bodega.id === id)!;
+    const ds = deudas();
+    monedaSel.setOptions(ds.map((d) => ({ value: d.moneda, label: d.moneda, hint: `Debe ${money(d.debe, d.moneda)}` })));
+    monedaSel.value = ds[0]!.moneda;
+    form.querySelector<HTMLElement>("[data-campo-moneda]")!.hidden = ds.length < 2;
+    syncMoneda();
     dinero.querySelector("[data-modal-title]")!.textContent = `Dinero recibido de ${nombre(id)}`;
-    dinero.querySelector("[data-debe-hint]")!.textContent = `En ${c.moneda}. Debe ${money(c.debe, c.moneda)}.`;
     window.ui.openModal("dinero-modal");
     form.querySelector<HTMLInputElement>("[name=valor]")!.focus();
   }
   dinero.querySelector("[data-save]")!.addEventListener("click", async () => {
     const valor = parseNum(form.querySelector<HTMLInputElement>("[name=valor]")!.value);
     const nota = form.querySelector<HTMLInputElement>("[name=nota]")!.value;
-    if (!(await intentar(form, () => registrarPago(actual, valor, nota, metodo.value ? Number(metodo.value) : undefined, cajaSel.value), `Recibido ${money(valor, monedaDe(bodega(actual)).moneda)} de ${nombre(actual)}`))) return;
+    const moneda = monedaSel.value;
+    if (!(await intentar(form, () => registrarPago(actual, valor, nota, metodo.value ? Number(metodo.value) : undefined, cajaSel.value, undefined, moneda), `Recibido ${money(valor, moneda)} de ${nombre(actual)}`))) return;
     window.ui.closeModal("dinero-modal");
     render();
     flashRow(body.querySelector(`tr[data-id="${actual}"]`));

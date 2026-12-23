@@ -78,16 +78,19 @@ type DsSelectEl = HTMLElement & { value: string; label: string; setOptions(o: { 
 export const dsSelect = (root: ParentNode, selector: string) => root.querySelector<DsSelectEl>(selector)!;
 export type { DsSelectEl };
 
-/** Lee un número escrito con puntos de miles o coma decimal ("1.250.000" o "3,9"). */
+/** Lee un número con puntos o comas de miles o de decimales ("1.250.000", "1,250,000", "3,9" o "3.9"). */
 export const parseNum = (s: string) => {
   const t = s.trim().replace(/\s/g, "");
   if (!t) return 0;
-  // Si tiene coma, la coma es decimal y los puntos son miles
-  if (t.includes(",")) return Number(t.replace(/\./g, "").replace(",", "."));
-  // Solo puntos: si hay más de uno o el grupo final tiene 3 dígitos, son miles
-  const parts = t.split(".");
-  if (parts.length > 2 || (parts.length === 2 && parts[1]!.length === 3)) return Number(t.replace(/\./g, ""));
-  return Number(t);
+  const coma = t.lastIndexOf(",");
+  const punto = t.lastIndexOf(".");
+  if (coma >= 0 && punto >= 0) {
+    const [miles, decimal] = coma > punto ? [/\./g, ","] : [/,/g, "."];
+    return Number(t.replace(miles, "").replace(decimal, "."));
+  }
+  const partes = t.split(coma >= 0 ? "," : ".");
+  const sonMiles = partes.length > 2 || (partes.length === 2 && partes[1]!.length === 3 && Number(partes[0]) > 0);
+  return Number(partes.join(sonMiles ? "" : "."));
 };
 
 /** Error de un formulario dentro de un modal: un callout en [data-form-error]. */

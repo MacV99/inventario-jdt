@@ -103,7 +103,7 @@ const tipos = Object.entries(TIPO_MOV).map(([value, t]) => ({ value, label: t.la
       <div class="item-row" data-item>
         <ds-select name="producto" searchable create-label="Crear producto" placeholder="Elegir producto" aria-label="Producto"></ds-select>
         <input class="input tnum" type="text" inputmode="numeric" name="cantidad" placeholder="Cantidad" aria-label="Cantidad" />
-        <input class="input tnum" type="text" inputmode="decimal" name="valor" placeholder="Precio c/u" aria-label="Precio unitario" data-valor data-money />
+        <input class="input tnum" type="text" inputmode="decimal" data-money name="valor" placeholder="Precio c/u" aria-label="Precio unitario" data-valor data-money />
         <span class="num tnum muted" data-subtotal>—</span>
         <button type="button" class="btn btn-subtle btn-icon btn-sm" data-remove-item aria-label="Quitar"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
       </div>
