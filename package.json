@@ -11,12 +11,12 @@
     "fuentes": "python scripts/fuentes.py"
   },
   "dependencies": {
-    "astro": "^7.3.5"
+    "astro": "^7.5.3"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
-    "@fontsource-variable/montserrat": "^5.3.0",
-    "bootstrap-icons": "^1.13.1",
+    "@fontsource-variable/montserrat": "^5.3.1",
+    "bootstrap-icons": "^1.13.2",
     "typescript": "^6.0.3"
   }
 }
